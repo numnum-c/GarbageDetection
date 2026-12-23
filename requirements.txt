@@ -1,5 +1,5 @@
-streamlit
-ultralytics==8.0.222
-opencv-contrib-python-headless==4.10.0.84
-Pillow==10.1.0
-numpy==1.26.2
+streamlit==1.69.0
+onnxruntime==1.32.0
+opencv-python-headless==5.1.0.95
+numpy==2.5.5
+Pillow==13.0.0

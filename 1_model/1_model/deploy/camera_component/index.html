@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  body { margin: 0; font-family: "Source Sans Pro", sans-serif; color: #fafafa; }
+  #stage { position: relative; width: 100%; max-width: 800px; background: #111; border-radius: 8px; overflow: hidden; }
+  video { display: block; width: 100%; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #bar { display: flex; gap: 8px; align-items: center; max-width: 800px; margin-bottom: 8px; }
+  select { flex: 1; min-width: 0; padding: 6px; border-radius: 6px; font: inherit; }
+  #status { font-size: 14px; color: #888; white-space: nowrap; }
+  #error { display: none; max-width: 780px; padding: 10px; border-radius: 8px; background: #7d2a2f; }
+</style>
+</head>
+<body>
+<div id="bar"><select id="devices" aria-label="Camera"></select><span id="status">Starting camera...</span></div>
+<div id="error" role="alert"></div>
+<div id="stage"><video id="video" autoplay playsinline muted></video><canvas id="overlay"></canvas></div>
+<script>
+  // Opens the visitor's own camera, sends one JPEG at a time to Python,
+  // and draws the boxes that Python sends back.
+  const SEND_WIDTH = 640, RETRY_MS = 8000;
+  const video = document.getElementById("video"), overlay = document.getElementById("overlay");
+  const devices = document.getElementById("devices"), statusEl = document.getElementById("status");
+  const errorEl = document.getElementById("error"), grab = document.createElement("canvas");
+  let stream = null, seq = 0, waiting = false, sentAt = 0;
+  // A unique id per page load, so an old answer is never mistaken for a new one.
+  const session = Math.random().toString(36).slice(2);
+
+  const post = (type, data) =>
+    window.parent.postMessage({ isStreamlitMessage: true, type, ...data }, "*");
+  const resize = () =>
+    post("streamlit:setFrameHeight", { height: Math.ceil(document.body.getBoundingClientRect().height) + 4 });
+
+  function showError(message) {
+    errorEl.textContent = message;
+    errorEl.style.display = message ? "block" : "none";
+    if (message) statusEl.textContent = "";
+    resize();
+  }
+
+  async function openCamera(deviceId) {
+    if (stream) stream.getTracks().forEach(t => t.stop());
+    if (!navigator.mediaDevices) return showError("The camera needs HTTPS (or localhost).");
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { width: { ideal: 1280 }, height: { ideal: 720 },
+                 ...(deviceId ? { deviceId: { exact: deviceId } } : { facingMode: { ideal: "environment" } }) },
+      });
+    } catch (e) {
+      const why = { NotAllowedError: "Camera permission was denied. Allow it in the browser's address bar, then reload.",
+                    NotFoundError: "No camera was found on this device.",
+                    NotReadableError: "The camera is being used by another program." };
+      return showError(why[e.name] || "Could not open the camera: " + e.message);
+    }
+    showError("");
+    video.srcObject = stream;
+    const current = stream.getVideoTracks()[0].getSettings().deviceId;
+    const cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "videoinput");
+    devices.replaceChildren(...cams.map((d, i) => new Option(d.label || "Camera " + (i + 1), d.deviceId, false, d.deviceId === current)));
+  }
+
+  function sendFrame() {
+    if (!video.videoWidth || document.hidden) return;
+    if (waiting && Date.now() - sentAt < RETRY_MS) return;
+    const scale = Math.min(1, SEND_WIDTH / video.videoWidth);
+    grab.width = Math.round(video.videoWidth * scale);
+    grab.height = Math.round(video.videoHeight * scale);
+    grab.getContext("2d").drawImage(video, 0, 0, grab.width, grab.height);
+    waiting = true; sentAt = Date.now(); seq += 1;
+    post("streamlit:setComponentValue", {
+      dataType: "json",
+      value: { id: session + ":" + seq, image: grab.toDataURL("image/jpeg", 0.75) },
+    });
+  }
+
+  function draw(boxes) {
+    const w = overlay.width = video.videoWidth, h = overlay.height = video.videoHeight;
+    const ctx = overlay.getContext("2d"), font = Math.max(14, w / 45);
+    ctx.lineWidth = Math.max(2, w / 320); ctx.font = `600 ${font}px sans-serif`; ctx.textBaseline = "top";
+    for (const b of boxes) {                      // coordinates are 0..1
+      const x = b.box[0] * w, y = b.box[1] * h;
+      ctx.strokeStyle = ctx.fillStyle = "#00ff00";
+      ctx.strokeRect(x, y, (b.box[2] - b.box[0]) * w, (b.box[3] - b.box[1]) * h);
+      const text = `${b.name}: ${b.conf.toFixed(2)}`, top = Math.max(0, y - font * 1.3);
+      ctx.fillRect(x, top, ctx.measureText(text).width + 8, font * 1.3);
+      ctx.fillStyle = "#000"; ctx.fillText(text, x + 4, top + font * 0.15);
+    }
+  }
+
+  window.addEventListener("message", e => {
+    if (!e.data || e.data.type !== "streamlit:render") return;
+    const result = e.data.args.result;
+    if (result && waiting && result.id === session + ":" + seq) {
+      waiting = false;
+      draw(result.boxes);
+      statusEl.textContent = (1000 / (Date.now() - sentAt)).toFixed(1) + " detections/s";
+    }
+  });
+  devices.addEventListener("change", () => openCamera(devices.value));
+  new ResizeObserver(resize).observe(document.body);
+  post("streamlit:componentReady", { apiVersion: 1 });
+  setInterval(sendFrame, 50);
+  openCamera();
+</script>
+</body>
+</html>
