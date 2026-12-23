@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Smart Garbage Detection & Sorting Assistant</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🔍</text></svg>">
+<style>
+  :root { color-scheme: dark; --bg:#0e1117; --side:#262730; --line:#41444e; --accent:#ff4b4b; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: #fafafa; font: 16px/1.5 "Source Sans 3", "Source Sans Pro", system-ui, sans-serif; display: flex; min-height: 100vh; }
+  aside { width: 310px; flex: none; background: var(--side); padding: 28px 22px; }
+  main { flex: 1; min-width: 0; padding: 40px clamp(16px, 4vw, 64px); }
+  h1 { font-size: 2rem; line-height: 1.2; margin: 0 0 20px; } aside h1 { font-size: 1.4rem; }
+  h2 { font-size: 1.35rem; margin: 20px 0 10px; } h3 { font-size: 1rem; margin: 16px 0 6px; }
+  label, legend { font-size: .9rem; } fieldset { border: 0; padding: 0; margin: 18px 0; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .chips label { border: 1px solid var(--line); border-radius: 6px; padding: 4px 9px; cursor: pointer; }
+  .chips input { position: absolute; opacity: 0; } .chips label:has(:checked) { background: var(--accent); border-color: var(--accent); color: #000; }
+  .chips label:has(:focus-visible), button:focus-visible, select:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  button, select, input[type=file] { font: inherit; color: inherit; } input[type=file] { width: 100%; margin-top: 6px; font-size: .85rem; }
+  button { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 14px; margin-top: 12px; cursor: pointer; }
+  button:hover:not(:disabled) { border-color: var(--accent); } button:disabled { opacity: .45; cursor: default; }
+  .msg { padding: 12px 16px; border-radius: 8px; margin: 8px 0; }
+  .red { background: #55282e; } .green { background: #1c4a30; } .yellow { background: #4b4619; } .blue { background: #1b3a57; }
+  #stage { position: relative; max-width: 900px; background: #000; border-radius: 8px; overflow: hidden; }
+  #stage video, #stage img { display: block; width: 100%; } #stage canvas { pointer-events: none; position: absolute; inset: 0; width: 100%; height: 100%; }
+  #bar { display: flex; gap: 10px; align-items: center; max-width: 900px; margin: 10px 0; min-height: 24px; }
+  select { flex: 1; min-width: 0; padding: 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--side); }
+  #speed { color: #b0b3bd; font-size: .85rem; margin-left: auto; white-space: nowrap; }
+  .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 8px 24px; }
+  [hidden] { display: none !important; }
+  @media (max-width: 760px) { body { flex-direction: column; } aside { width: 100%; padding: 20px 16px; } main { padding: 20px 16px; order: 0; } h1 { font-size: 1.5rem; } }
+</style>
+</head>
+<body>
+<aside>
+  <h1>Object Detection Settings ⚙️</h1>
+  <label for="conf">Confidence Threshold: <output id="confOut">0.20</output></label>
+  <input type="range" id="conf" min="0.05" max="1" step="0.01" value="0.2">
+  <fieldset><legend>Select classes (none selected = all)</legend><div class="chips" id="classes"></div></fieldset>
+  <label>Upload an image or video 📤<input type="file" id="file" accept="image/*,video/*"></label>
+  <button id="cam" disabled>Use Webcam 📷</button>
+  <hr>
+  <details><summary>📋 Disposal Guide</summary><div id="guide"></div></details>
+</aside>
+<main>
+  <div class="msg blue" id="info" role="status">Loading model...</div>
+  <section id="live" hidden>
+    <div id="bar"><select id="devices" aria-label="Camera" hidden></select><span id="speed"></span></div>
+    <div id="stage"><video id="video" playsinline muted></video><img id="image" alt="Uploaded image" hidden><canvas id="overlay"></canvas></div>
+    <h2 id="resultsTitle" hidden>🎯 Detection Results:</h2><div id="results" class="cols"></div>
+  </section>
+  <section id="home">
+    <h1>Smart Garbage Detection & Sorting Assistant</h1>
+    <div class="cols">
+      <div><h2>🗂️ Garbage Detection Using YOLO</h2>
+        <p>This is a group project by <b>Num Chakhatanon</b> and <b>Dawis Meedech</b> to help people sort garbage more easily.</p>
+        <b>Features:</b><ul><li>Real-time object detection via webcam</li><li>Image and video analysis</li><li>Smart disposal recommendations</li><li>Multiple waste categories supported</li></ul></div>
+      <div><h2>📖 How to Use:</h2>
+        <ol><li><b>Upload</b> an image/video or use your <b>webcam</b></li><li><b>Adjust</b> confidence threshold as needed</li><li><b>Select</b> specific classes to detect (optional)</li><li><b>Follow</b> the disposal instructions</li></ol>
+        <p>Your camera, images and videos stay on your device. Nothing is uploaded.</p></div>
+    </div>
+  </section>
+</main>
+<script>
+// Enables multi-threading on GitHub Pages (see coi-sw.js). Reloads once, on the first visit.
+if (!crossOriginIsolated && "serviceWorker" in navigator) {
+  navigator.serviceWorker.register("coi-sw.js").then(() => navigator.serviceWorker.ready).then(() => {
+    let tried = true;
+    try { tried = sessionStorage.getItem("coi"); sessionStorage.setItem("coi", "1"); } catch {}
+    if (!tried) location.reload();
+  }).catch(() => {});
+}
+
+const CLASSES = [
+  ["battery", "red", "⚡ <b>Battery detected!</b> Dispose in the <b>HAZARDOUS</b> bin.", "🟥 Hazardous Bin"],
+  ["biological", "green", "🍃 <b>Biological waste detected!</b> Dispose in the <b>ORGANIC</b> bin.", "🟢 Organic Bin"],
+  ["cardboard", "yellow", "📦 <b>Cardboard detected!</b> Flatten and dispose in the <b>RECYCLING</b> bin.", "🟡 Recyclables"],
+  ["clothes", "blue", "👕 <b>Clothes detected!</b> Consider donating, or dispose in the <b>GENERAL</b> bin.", "🟦 Donate"],
+  ["glass", "yellow", "🍶 <b>Glass detected!</b> Dispose in the <b>RECYCLING</b> bin.", "🟡 Recyclables"],
+  ["metal", "yellow", "🔩 <b>Metal detected!</b> Dispose in the <b>RECYCLING</b> bin.", "🟡 Recyclables"],
+  ["paper", "yellow", "📄 <b>Paper detected!</b> Dispose in the <b>RECYCLING</b> bin.", "🟡 Recyclables"],
+  ["plastic", "yellow", "♻️ <b>Plastic detected!</b> Dispose in the <b>RECYCLING</b> bin.", "🟡 Recyclables"],
+  ["shoes", "blue", "👟 <b>Shoes detected!</b> Consider donating, or dispose in the <b>GENERAL</b> bin.", "🟦 Donate"],
+  ["trash", "red", "🗑️ <b>General trash detected!</b> Dispose in the <b>GENERAL</b> bin.", "⬛ General Waste"],
+];
+const $ = id => document.getElementById(id);
+const video = $("video"), image = $("image"), overlay = $("overlay");
+let mode = null, stream = null, ready = false, busy = false, job = 0, sentAt = 0, last = [], fileUrl = null, camRequest = 0;
+
+$("classes").innerHTML = CLASSES.map(([n], i) => `<label><input type="checkbox" value="${i}">${n}</label>`).join("");
+const groups = {};
+for (const [, color, text, group] of CLASSES) (groups[group] ??= []).push(`<div class="msg ${color}">${text.replace(/( waste)? detected!/, ":")}</div>`);
+$("guide").innerHTML = Object.entries(groups).map(([g, items]) => `<h3>${g}</h3>${items.join("")}`).join("");
+
+const info = (text, error) => { $("info").textContent = text; $("info").className = "msg " + (error ? "red" : "blue"); };
+const HOME = "Upload an image or video, or start the webcam for object detection.";
+const worker = new Worker("worker.js", { type: "module" });
+worker.onerror = () => info("Could not load the detection engine. Check your internet connection and reload.", true);
+worker.onmessage = ({ data }) => {
+  if (data.type === "progress") info(`Loading model... ${Math.round(data.value * 100)}%`);
+  if (data.type === "starting") info("Starting model...");
+  if (data.type === "ready") { ready = true; $("cam").disabled = false; $("speed").dataset.device = data.device; if (!mode) info(HOME); }
+  if (data.type === "error") { busy = false; info("Error: " + data.message, true); }
+  if (data.type === "result") {
+    busy = false;
+    if (data.id !== job) return;             // the source changed while this frame was running
+    last = data.detections; render();
+    $("speed").textContent = mode === "image" ? "" : `${(1000 / (performance.now() - sentAt)).toFixed(1)} detections/s (${$("speed").dataset.device})`;
+  }
+};
+
+function render() {
+  const source = mode === "image" ? image : video;
+  const w = overlay.width = source.naturalWidth || source.videoWidth, h = overlay.height = source.naturalHeight || source.videoHeight;
+  const min = +$("conf").value, picked = [...document.querySelectorAll("#classes :checked")].map(c => +c.value);
+  const shown = last.filter(d => d.conf >= min && (!picked.length || picked.includes(d.cls)));
+  const ctx = overlay.getContext("2d"), font = Math.max(14, w / 45);
+  ctx.lineWidth = Math.max(2, w / 320); ctx.font = `600 ${font}px sans-serif`; ctx.textBaseline = "top";
+  for (const d of shown) {
+    const x = d.box[0] * w, y = d.box[1] * h, text = `${CLASSES[d.cls][0]}: ${d.conf.toFixed(2)}`, top = Math.max(0, y - font * 1.3);
+    ctx.strokeStyle = ctx.fillStyle = "#00ff00";
+    ctx.strokeRect(x, y, (d.box[2] - d.box[0]) * w, (d.box[3] - d.box[1]) * h);
+    ctx.fillRect(x, top, ctx.measureText(text).width + 8, font * 1.3);
+    ctx.fillStyle = "#000"; ctx.fillText(text, x + 4, top + font * .15);
+  }
+  const names = [...new Set(shown.map(d => d.cls))];
+  $("resultsTitle").hidden = !names.length;
+  const html = names.map(c => `<div class="msg ${CLASSES[c][1]}">${CLASSES[c][2]}</div>`).join("");
+  if ($("results").dataset.html !== html) { $("results").innerHTML = html; $("results").dataset.html = html; }
+}
+
+async function loop() {
+  const live = (mode === "camera" || mode === "video") && video.readyState >= 2 && !video.paused;
+  if (ready && !busy && live && !document.hidden) await send(video);
+  setTimeout(loop, 15);
+}
+async function send(source) {
+  busy = true; sentAt = performance.now(); const id = job;
+  try { const bitmap = await createImageBitmap(source); worker.postMessage({ id, image: bitmap }, [bitmap]); }
+  catch { busy = false; }
+}
+
+function stop() {
+  job++; camRequest++; mode = null; last = [];
+  stream?.getTracks().forEach(t => t.stop()); stream = null;
+  video.pause(); video.srcObject = null; video.removeAttribute("src"); video.controls = false;
+  if (fileUrl) URL.revokeObjectURL(fileUrl); fileUrl = null;
+  $("live").hidden = true; $("home").hidden = false; $("devices").hidden = true; $("speed").textContent = "";
+  $("cam").textContent = "Use Webcam 📷"; $("results").innerHTML = ""; $("results").dataset.html = ""; $("resultsTitle").hidden = true;
+  overlay.width = overlay.width;
+  info(ready ? HOME : "Loading model...");
+}
+function show(newMode, text) {
+  mode = newMode; $("live").hidden = false; $("home").hidden = true;
+  video.hidden = mode === "image"; image.hidden = mode !== "image"; info(text);
+  if (innerWidth <= 760) $("info").scrollIntoView({ behavior: "smooth" });   // on phones the settings are above
+}
+
+async function openCamera(deviceId) {
+  stop(); const request = camRequest;
+  if (!navigator.mediaDevices) return info("The camera needs HTTPS (or localhost).", true);
+  info("Starting camera...");
+  try {
+    const s = await navigator.mediaDevices.getUserMedia({ audio: false, video: { width: { ideal: 1280 }, height: { ideal: 720 },
+      ...(deviceId ? { deviceId: { exact: deviceId } } : { facingMode: { ideal: "environment" } }) } });
+    if (request !== camRequest) return s.getTracks().forEach(t => t.stop());
+    stream = s;
+  } catch (e) {
+    if (request !== camRequest) return;
+    return info({ NotAllowedError: "Camera permission was denied. Allow it in the browser's address bar, then try again.",
+      NotFoundError: "No camera was found on this device.", NotReadableError: "The camera is being used by another program." }[e.name] || "Could not open the camera: " + e.message, true);
+  }
+  $("file").value = ""; video.srcObject = stream; video.play().catch(() => {});
+  $("cam").textContent = "Stop Webcam 🛑"; show("camera", "Detecting objects using webcam...");
+  const current = stream.getVideoTracks()[0].getSettings().deviceId;
+  const cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "videoinput");
+  $("devices").replaceChildren(...cams.map((d, i) => new Option(d.label || "Camera " + (i + 1), d.deviceId, false, d.deviceId === current)));
+  $("devices").hidden = cams.length < 2;
+}
+
+$("cam").onclick = () => mode === "camera" ? stop() : openCamera();
+$("devices").onchange = () => openCamera($("devices").value);
+$("conf").oninput = () => { $("confOut").value = (+$("conf").value).toFixed(2); if (mode) render(); };
+$("classes").onchange = () => { if (mode) render(); };
+$("file").onchange = async () => {
+  const file = $("file").files[0]; stop();
+  if (!file) return;
+  fileUrl = URL.createObjectURL(file);
+  if (file.type.startsWith("video/")) {
+    show("video", "Detecting objects in video...");
+    video.onerror = () => { if (mode === "video") info("This browser cannot play this video. Try an MP4 (H.264) file.", true); };
+    video.src = fileUrl; video.controls = true; video.play().catch(() => {});
+  } else {
+    image.src = fileUrl; const id = job;
+    try { await image.decode(); } catch { return info("Could not read this image.", true); }
+    if (id !== job) return;
+    show("image", "Detecting objects in image...");
+    while (!ready || busy) { await new Promise(r => setTimeout(r, 100)); if (id !== job) return; }
+    await send(image);
+  }
+};
+loop();
+</script>
+</body>
+</html>
